@@ -103,6 +103,10 @@ decision_model: deepseek-flash          # scores the postings
 max_age_days: 30
 ```
 
+The gateway is chosen on the page, beside the key: DeepSeek, Google AI Studio (free tier), OpenRouter, OrcaRouter, OpenAI,
+or **Ollama on this computer** — which needs no key and costs nothing, at whatever speed your machine gives. When a
+gateway does not serve the model names kept, the page offers the ones it does and switches all three roles at once.
+
 Your CV, answers and application history stay in `%USERPROFILE%\.aihawk` on your computer. What leaves it is only what
 the model is asked: your CV, your answers, and the text of the pages it fills.
 

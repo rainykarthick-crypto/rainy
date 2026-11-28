@@ -314,7 +314,7 @@ async def api_settings(request):
     config = load_config(default_home())
     if request.method == "POST":
         body = await request.json()
-        for name in ("tool_text_chars", "tailor_resume", "experience"):
+        for name in ("tool_text_chars", "tailor_resume", "experience", "model", "quick_model", "decision_model"):
             if name in body:
                 save_setting(config, name, str(body[name] or ""))
                 config = load_config(default_home())
@@ -322,6 +322,9 @@ async def api_settings(request):
         "tool_text_chars": config.tool_text_chars,
         "tailor_resume": config.tailor_resume,
         "experience": config.filters.experience,
+        "model": config.model,
+        "quick_model": config.quick_model,
+        "decision_model": config.decision_model,
     })
 
 
@@ -347,8 +350,10 @@ async def api_key(request):
             save_setting(config, "base_url", gateway)
             config = load_config(default_home())
         client = AsyncOpenAI(base_url=config.base_url, api_key=value, max_retries=0, timeout=20)
+        models: list[str] = []
         try:
-            await client.get("/models", cast_to=dict)
+            listed = await client.get("/models", cast_to=dict)
+            models = [str(entry.get("id")) for entry in (listed.get("data") or []) if isinstance(entry, dict) and entry.get("id")]
         except Exception as error:  # noqa: BLE001  an answer that is not a refusal leaves the key to be tried in real use
             if type(error).__name__ in ("AuthenticationError", "PermissionDeniedError"):
                 return JSONResponse({
@@ -359,13 +364,21 @@ async def api_key(request):
             config.save_key(value)
         except OSError as error:
             return JSONResponse({"error": f"could not save: {error}"}, status_code=500)
-        return JSONResponse({"saved": True, **key_state(), "base_url": config.base_url})
+        answer = {"saved": True, **key_state(), "base_url": config.base_url}
+        if models and config.model not in models:
+            # A key from another provider comes with its own model names: the ones kept are that provider's, and every
+            # call would fail with "no such model", which reads as the key being wrong.
+            answer.update({"model_missing": True, "model": config.model, "models": models[:80]})
+        return JSONResponse(answer)
     return JSONResponse({
         **key_state(), "base_url": config.base_url, "key_env": config.key_env(),
         "known": [
             {"name": "DeepSeek", "url": "https://api.deepseek.com/v1"},
+            {"name": "Google AI Studio (free tier)", "url": "https://generativelanguage.googleapis.com/v1beta/openai"},
+            {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1"},
             {"name": "OrcaRouter", "url": "https://api.orcarouter.ai/v1"},
             {"name": "OpenAI", "url": "https://api.openai.com/v1"},
+            {"name": "Ollama (on this computer, free)", "url": "http://127.0.0.1:11434/v1"},
         ],
     })
 
@@ -954,6 +967,13 @@ PAGE = """<!doctype html>
         <input id="keyinput" type="password" placeholder="paste the key for that gateway" style="flex:1">
         <button id="keysave">Save</button>
       </div>
+      <div id="modelpick" style="display:none; margin-top:6px">
+        <div class="muted" id="modelhint"></div>
+        <div style="display:flex; gap:6px; margin-top:4px">
+          <select id="modelsel" style="flex:1"></select>
+          <button id="modelsave">Use</button>
+        </div>
+      </div>
     </div>
     <div class="panel">
       <h2>Answers the forms get — edit any</h2>
@@ -1097,6 +1117,14 @@ $('keysave').onclick = async () => {
     if (!r.ok) { alert(d.error || 'could not save that key'); return; }
     $('keyinput').value = '';
     loadKey();
+    if (d.model_missing) {
+      // This gateway does not serve the model names kept: offer the ones it does, for all three roles.
+      $('modelsel').innerHTML = d.models.map(id => `<option>${escapeHtml(id)}</option>`).join('');
+      $('modelhint').textContent = `${d.base_url} does not serve "${d.model}". Pick a model it does serve:`;
+      $('modelpick').style.display = '';
+    } else {
+      $('modelpick').style.display = 'none';
+    }
   } catch (error) {
     // A dead server or a dropped connection left this button saying "Checking…" forever before; it always recovers now.
     alert('Could not reach the dashboard. Is Rainy still running?');
@@ -1185,6 +1213,14 @@ async function saveSettings(patch){
 $('quality').onchange = () => saveSettings({tool_text_chars: $('quality').value});
 $('tailor').onchange = () => saveSettings({tailor_resume: $('tailor').value});
 $('experience').onchange = () => saveSettings({experience: $('experience').value});
+
+$('modelsave').onclick = async () => {
+  const model = $('modelsel').value;
+  if (!model) return;
+  await saveSettings({model, quick_model: model, decision_model: model});
+  $('modelpick').style.display = 'none';
+  loadKey();
+};
 
 async function loadVersion(){
   const v = await (await fetch('/api/version')).json();
