@@ -29,6 +29,8 @@ dependencies = [
     "mcp>=1.9",
     "openai>=1.40",
     "pypdf>=4",
+    # The CV written for a posting is a PDF: see src/aihawk/resume.py.
+    "reportlab>=4",
     "pyyaml>=6",
     "rich>=13",
     "textual>=0.80",
